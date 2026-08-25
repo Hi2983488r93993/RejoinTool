@@ -1,0 +1,1072 @@
+AFK_URL="https://raw.githubusercontent.com/Hi2983488r93993/RobloxUGC_Scripts/refs/heads/main/AFK_Farmer33"
+TARGETS=("https://www.roblox.com/share?code=89600ce6018050469ecf77bbf3aa8b16&type=Server" "https://www.roblox.com/share?code=89600ce6018050469ecf77bbf3aa8b16&type=Server" "116369674521067" "116369674521067")
+PKGS=("com.roblox.clienv" "com.roblox.clienw" "com.roblox.clienx" "com.roblox.clieny")
+
+mkdir -p ~/.roblox_heartbeats
+
+python3 -c "
+import json, os
+
+path_join = os.path.expanduser('~/.last_join_info.json')
+data_join = [
+    {'pkg': 'com.roblox.clienv', 'placeid': 'https://www.roblox.com/share?code=89600ce6018050469ecf77bbf3aa8b16&type=Server'},
+    {'pkg': 'com.roblox.clienw', 'placeid': 'https://www.roblox.com/share?code=89600ce6018050469ecf77bbf3aa8b16&type=Server'},
+    {'pkg': 'com.roblox.clienx', 'placeid': '116369674521067'},
+    {'pkg': 'com.roblox.clieny', 'placeid': '116369674521067'}
+]
+with open(path_join, 'w') as f:
+    json.dump(data_join, f, indent=2)
+
+path_user = os.path.expanduser('~/.pkg_user_map.json')
+data_user = {
+    'com.roblox.clienv': 'Betrinh108',
+    'com.roblox.clienw': 'marazali1213',
+    'com.roblox.clienx': 'BreeLis23',
+    'com.roblox.clieny': 'yoloooool'
+}
+with open(path_user, 'w') as f:
+    json.dump(data_user, f, indent=2)
+
+path_time = os.path.expanduser('~/.time_config.json')
+data_time = {'k': 14400, 'z': 400, 'err': 10, 'no_change': 400, 'scan_interval': 5, 'pkg_launch_delay': 3}
+with open(path_time, 'w') as f:
+    json.dump(data_time, f, indent=2)
+
+path_notify = os.path.expanduser('~/.notify_config.json')
+data_notify = [
+    {'channel_id': '1525732909946896455', 'target': 'N_DebugLog'},
+    {'channel_id': '1525732909946896455', 'target': 'N_CMD'}
+]
+with open(path_notify, 'w') as f:
+    json.dump(data_notify, f, indent=2)
+"
+
+cat << 'PYEOF' > ~/bot_manager.py
+import os, json, time, sys, subprocess, urllib.request, urllib.error, re, glob
+
+AFK_URL = sys.argv[1]
+DISCORD_TOKEN = "MTQyOTc1NTA3MjY5NDMyNTMyOA.GRT6Dg.gMjbWzoGA9uoo0xX5xhKjx_xw5xImlvECWWXcM"
+CHANNEL_ID = "1524231142125863022"
+DATA_STORE = os.path.expanduser("~/.last_join_info.json")
+TIME_CONFIG_STORE = os.path.expanduser("~/.time_config.json")
+AUTOEXEC_STATE_STORE = os.path.expanduser("~/.autoexec_state.json")
+HEARTBEAT_DIR = os.path.expanduser("~/.roblox_heartbeats")
+NOTIFY_CONFIG_STORE = os.path.expanduser("~/.notify_config.json")
+DISABLED_ERR_STORE = os.path.expanduser("~/.disabled_err_packages.json")
+PKG_TIME_CONFIG_STORE = os.path.expanduser("~/.pkg_time_config.json")
+PKG_USER_MAP_STORE = os.path.expanduser("~/.pkg_user_map.json")
+
+LAST_MSG_IDS = []
+LAST_CMD_ID = None
+last_rejoin_time = time.time()
+cached_usernames = {}
+last_scanned_states = {}
+last_notify_time = 0
+
+# === TỐI ƯU 1: CACHE CONFIG TRÊN RAM ĐỂ TRÁNH ĐỌC Ổ CỨNG LIÊN TỤC ===
+CONFIG_CACHE = {
+    "pkg_user_map": None,
+    "autoexec_state": None,
+    "time_configs": None,
+    "pkg_time_configs": None,
+    "data_store": None,
+    "notify_config": None,
+    "disabled_err": None,
+    "hb_paths": {} # Cache đường dẫn HB file
+}
+
+def load_pkg_user_map():
+    if CONFIG_CACHE["pkg_user_map"] is None:
+        if os.path.exists(PKG_USER_MAP_STORE):
+            try:
+                with open(PKG_USER_MAP_STORE, 'r') as f:
+                    CONFIG_CACHE["pkg_user_map"] = json.load(f)
+            except: CONFIG_CACHE["pkg_user_map"] = {}
+        else: CONFIG_CACHE["pkg_user_map"] = {}
+    return CONFIG_CACHE["pkg_user_map"]
+
+def save_pkg_user_map(m):
+    CONFIG_CACHE["pkg_user_map"] = m
+    with open(PKG_USER_MAP_STORE, 'w') as f: json.dump(m, f, indent=2)
+
+def get_hb_path(pkg):
+    # Dùng cache path đã tìm thấy trước đó để không bị lặp lệnh glob.glob nặng I/O
+    if pkg in CONFIG_CACHE["hb_paths"]:
+        p = CONFIG_CACHE["hb_paths"][pkg]
+        if os.path.exists(p): return p
+
+    user_map = load_pkg_user_map()
+    mapped_u = user_map.get(pkg)
+    
+    if mapped_u:
+        mapped_u_lower = mapped_u.lower()
+        files = glob.glob("/sdcard/Delta/Workspace/status_*.json")
+        for f in files:
+            fname = os.path.basename(f)
+            if fname.lower() == f"status_{mapped_u_lower}.json":
+                cached_usernames[pkg] = mapped_u
+                CONFIG_CACHE["hb_paths"][pkg] = f
+                return f
+            try:
+                with open(f, 'r') as fp:
+                    d = json.load(fp)
+                    read_u = d.get('username')
+                    if read_u and read_u.lower() == mapped_u_lower:
+                        cached_usernames[pkg] = read_u
+                        CONFIG_CACHE["hb_paths"][pkg] = f
+                        return f
+            except: pass
+        p = f"/sdcard/Delta/Workspace/status_{mapped_u}.json"
+        CONFIG_CACHE["hb_paths"][pkg] = p
+        return p
+
+    u = cached_usernames.get(pkg)
+    if u and u != "N/A":
+        p = f"/sdcard/Delta/Workspace/status_{u}.json"
+        if os.path.exists(p):
+            CONFIG_CACHE["hb_paths"][pkg] = p
+            return p
+            
+    files = glob.glob("/sdcard/Delta/Workspace/status_*.json")
+    if files:
+        already_mapped_files = set()
+        for p_key, u_val in cached_usernames.items():
+            if p_key != pkg and u_val and u_val != "N/A":
+                already_mapped_files.add(f"/sdcard/Delta/Workspace/status_{u_val}.json")
+                
+        unmapped_files = [f for f in files if f not in already_mapped_files]
+        for f in unmapped_files:
+            try:
+                with open(f, 'r') as fp:
+                    d = json.load(fp)
+                    read_u = d.get('username')
+                    if read_u and read_u != "N/A":
+                        cached_usernames[pkg] = read_u
+                        CONFIG_CACHE["hb_paths"][pkg] = f
+                        return f
+            except: pass
+        if unmapped_files:
+            CONFIG_CACHE["hb_paths"][pkg] = unmapped_files[0]
+            return unmapped_files[0]
+            
+    pkg_clean = pkg.replace(".", "_")
+    p = f"/sdcard/Delta/Workspace/status_{pkg_clean}.json"
+    CONFIG_CACHE["hb_paths"][pkg] = p
+    return p
+
+def log(msg):
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}")
+    debug_notify(f"⚙️ [LOG] {msg}")
+
+def debug_notify(msg_content):
+    n_cfg = load_notify_config()
+    for item in n_cfg:
+        if item.get("target") == "N_DebugLog" and item.get("channel_id"):
+            send_custom_channel_notify(item["channel_id"], msg_content)
+
+def load_autoexec_state():
+    if CONFIG_CACHE["autoexec_state"] is None:
+        defaults = {"auto_inject": True}
+        if os.path.exists(AUTOEXEC_STATE_STORE):
+            try:
+                with open(AUTOEXEC_STATE_STORE, 'r') as f:
+                    defaults.update(json.load(f))
+            except: pass
+        CONFIG_CACHE["autoexec_state"] = defaults
+    return CONFIG_CACHE["autoexec_state"]
+
+def save_autoexec_state(state):
+    CONFIG_CACHE["autoexec_state"] = state
+    with open(AUTOEXEC_STATE_STORE, 'w') as f: json.dump(state, f, indent=2)
+
+def load_time_configs():
+    if CONFIG_CACHE["time_configs"] is None:
+        defaults = {"k": 14400, "z": 400, "err": 10, "no_change": 400, "scan_interval": 5, "pkg_launch_delay": 3}
+        if os.path.exists(TIME_CONFIG_STORE):
+            try:
+                with open(TIME_CONFIG_STORE, 'r') as f:
+                    defaults.update(json.load(f))
+            except: pass
+        CONFIG_CACHE["time_configs"] = defaults
+    return CONFIG_CACHE["time_configs"]
+
+def save_time_configs(cfg):
+    CONFIG_CACHE["time_configs"] = cfg
+    with open(TIME_CONFIG_STORE, 'w') as f: json.dump(cfg, f, indent=2)
+
+def load_pkg_time_configs():
+    if CONFIG_CACHE["pkg_time_configs"] is None:
+        if os.path.exists(PKG_TIME_CONFIG_STORE):
+            try:
+                with open(PKG_TIME_CONFIG_STORE, 'r') as f:
+                    CONFIG_CACHE["pkg_time_configs"] = json.load(f)
+            except: CONFIG_CACHE["pkg_time_configs"] = {}
+        else: CONFIG_CACHE["pkg_time_configs"] = {}
+    return CONFIG_CACHE["pkg_time_configs"]
+
+def save_pkg_time_configs(cfg):
+    CONFIG_CACHE["pkg_time_configs"] = cfg
+    with open(PKG_TIME_CONFIG_STORE, 'w') as f: json.dump(cfg, f, indent=2)
+
+def get_pkg_time_config(pkg):
+    global_cfg = load_time_configs()
+    pkg_cfg = load_pkg_time_configs().get(pkg, {})
+    res = dict(global_cfg)
+    res.update(pkg_cfg)
+    return res
+
+def load_configs():
+    if CONFIG_CACHE["data_store"] is None:
+        if os.path.exists(DATA_STORE):
+            try:
+                with open(DATA_STORE, 'r') as f:
+                    CONFIG_CACHE["data_store"] = json.load(f)
+            except: CONFIG_CACHE["data_store"] = []
+        else: CONFIG_CACHE["data_store"] = []
+    return CONFIG_CACHE["data_store"]
+
+def save_configs(configs):
+    CONFIG_CACHE["data_store"] = configs
+    with open(DATA_STORE, 'w') as f: json.dump(configs, f, indent=2)
+
+def load_notify_config():
+    if CONFIG_CACHE["notify_config"] is None:
+        if os.path.exists(NOTIFY_CONFIG_STORE):
+            try:
+                with open(NOTIFY_CONFIG_STORE, 'r') as f:
+                    data = json.load(f)
+                    CONFIG_CACHE["notify_config"] = [data] if isinstance(data, dict) else data
+            except: CONFIG_CACHE["notify_config"] = []
+        else: CONFIG_CACHE["notify_config"] = []
+    return CONFIG_CACHE["notify_config"]
+
+def save_notify_config(cfg_list):
+    CONFIG_CACHE["notify_config"] = cfg_list
+    with open(NOTIFY_CONFIG_STORE, 'w') as f: json.dump(cfg_list, f, indent=2)
+
+def load_disabled_err_packages():
+    if CONFIG_CACHE["disabled_err"] is None:
+        if os.path.exists(DISABLED_ERR_STORE):
+            try:
+                with open(DISABLED_ERR_STORE, 'r') as f:
+                    CONFIG_CACHE["disabled_err"] = json.load(f)
+            except: CONFIG_CACHE["disabled_err"] = []
+        else: CONFIG_CACHE["disabled_err"] = []
+    return CONFIG_CACHE["disabled_err"]
+
+def save_disabled_err_packages(pkgs):
+    CONFIG_CACHE["disabled_err"] = pkgs
+    with open(DISABLED_ERR_STORE, 'w') as f: json.dump(pkgs, f, indent=2)
+
+def send_discord_status(chunks):
+    global LAST_MSG_IDS
+    if isinstance(chunks, str): chunks = [chunks]
+    headers = {
+        "Authorization": f"Bot {DISCORD_TOKEN}",
+        "Content-Type": "application/json",
+        "User-Agent": "DiscordBot (https://github.com, v1.0)"
+    }
+    new_msg_ids = []
+    for idx, content in enumerate(chunks):
+        payload = json.dumps({"content": content})
+        msg_id = LAST_MSG_IDS[idx] if idx < len(LAST_MSG_IDS) else None
+        
+        if msg_id is None:
+            url = f"https://discord.com/api/v10/channels/{CHANNEL_ID}/messages"
+            req = urllib.request.Request(url, data=payload.encode('utf-8'), headers=headers, method="POST")
+        else:
+            url = f"https://discord.com/api/v10/channels/{CHANNEL_ID}/messages/{msg_id}"
+            req = urllib.request.Request(url, data=payload.encode('utf-8'), headers=headers, method="PATCH")
+            
+        try:
+            with urllib.request.urlopen(req, timeout=10) as res:
+                res_data = json.loads(res.read().decode('utf-8'))
+                new_msg_ids.append(res_data.get("id"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and msg_id is not None:
+                url = f"https://discord.com/api/v10/channels/{CHANNEL_ID}/messages"
+                req = urllib.request.Request(url, data=payload.encode('utf-8'), headers=headers, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as res2:
+                        res_data = json.loads(res2.read().decode('utf-8'))
+                        new_msg_ids.append(res_data.get("id"))
+                except Exception as e2: log(f"❌ Lỗi gửi lại tin nhắn Discord: {e2}")
+            else: log(f"❌ Lỗi Discord API ({e.code}): {e.read().decode('utf-8', errors='ignore')}")
+        except Exception as e: log(f"❌ Lỗi kết nối Discord: {e}")
+            
+    LAST_MSG_IDS = new_msg_ids
+
+def send_discord_reply(content, channel_id=None):
+    target_channel = channel_id if channel_id else CHANNEL_ID
+    headers = {
+        "Authorization": f"Bot {DISCORD_TOKEN}",
+        "Content-Type": "application/json",
+        "User-Agent": "DiscordBot (https://github.com, v1.0)"
+    }
+    chunks = [content[i:i+1900] for i in range(0, len(content), 1900)] if len(content) > 1900 else [content]
+    for chunk in chunks:
+        payload = json.dumps({"content": chunk})
+        url = f"https://discord.com/api/v10/channels/{target_channel}/messages"
+        req = urllib.request.Request(url, data=payload.encode('utf-8'), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as res: pass
+        except Exception as e: log(f"❌ Lỗi gửi tin nhắn reply Discord: {e}")
+
+def send_custom_channel_notify(custom_channel, content):
+    headers = {
+        "Authorization": f"Bot {DISCORD_TOKEN}",
+        "Content-Type": "application/json",
+        "User-Agent": "DiscordBot (https://github.com, v1.0)"
+    }
+    chunks = [content[i:i+1900] for i in range(0, len(content), 1900)] if len(content) > 1900 else [content]
+    for chunk in chunks:
+        payload = json.dumps({"content": chunk})
+        url = f"https://discord.com/api/v10/channels/{custom_channel}/messages"
+        req = urllib.request.Request(url, data=payload.encode('utf-8'), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as res: pass
+        except Exception as e: log(f"❌ Lỗi gửi tin nhắn đến channel cấu hình riêng: {e}")
+
+# === TỐI ƯU 2: BỎ ĐO FPS QUA DUMPSYS ĐỂ DIỆT TRIỆT ĐỂ CPU 210% ===
+def get_system_metrics():
+    metrics = {"ram": "N/A", "fps": "N/A"}
+    try:
+        with open("/proc/meminfo", "r") as f:
+            mem_info = f.read()
+            mem_total = 0
+            mem_avail = 0
+            for line in mem_info.splitlines():
+                if "MemTotal" in line: mem_total = int(line.split()[1])
+                if "MemAvailable" in line: mem_avail = int(line.split()[1])
+            if mem_total > 0:
+                used_pct = ((mem_total - mem_avail) / mem_total) * 100
+                metrics["ram"] = f"{used_pct:.1f}% ({int(mem_avail/1024)}MB Trống)"
+    except: pass
+    return metrics
+
+def set_oom_priority(pkg):
+    try:
+        pids = subprocess.getoutput(f"pidof {pkg}").split()
+        for pid in pids:
+            os.system(f"su -c 'echo -1000 > /proc/{pid}/oom_score_adj'")
+    except: pass
+
+def check_game_error():
+    return False
+
+# === TỐI ƯU 3: LUA HEARTBEAT GHI FILE NGHỈ 12 GIÂY (THAY VÌ 3s) ===
+def inject_afk(app_info):
+    state = load_autoexec_state()
+    pkg = app_info['pkg']
+    autoexec_dir = "/sdcard/Delta/AutoExecute"
+    hb_path = get_hb_path(pkg)
+    try:
+        old_user = cached_usernames.get(pkg, "N/A")
+        if os.path.exists(hb_path):
+            try:
+                with open(hb_path, 'r') as f:
+                    check_data = json.load(f)
+                    u = check_data.get('username', 'N/A')
+                    if u != "N/A": old_user = u
+            except: pass
+
+        try:
+            os.makedirs(os.path.dirname(hb_path), exist_ok=True)
+            with open(hb_path, 'w') as f:
+                json.dump({
+                    "time": time.time(), 
+                    "fps": "0", 
+                    "ping": "0", 
+                    "ram": "0", 
+                    "username": old_user,
+                    "checkerror": "no",
+                    "error_timestamp": 0,
+                    "placeid": "0"
+                }, f)
+        except: pass
+
+        if state.get("auto_inject", True):
+            hb_file_path = os.path.join(autoexec_dir, "script_1_heartbeat.lua")
+            afk_file_path = os.path.join(autoexec_dir, "script_2_afk.lua")
+
+            if not os.path.exists(hb_file_path):
+                lua_script = f'''
+-- Auto Run & Heartbeat (Optimized)
+repeat task.wait() until game:IsLoaded()
+
+task.spawn(function()
+    local Players = game:GetService("Players")
+    local RunService = game:GetService("RunService")
+    local Stats = game:GetService("Stats")
+    local HttpService = game:GetService("HttpService")
+    local GuiService = game:GetService("GuiService")
+    
+    local player = Players.LocalPlayer
+    local lastTime = os.clock()
+    local frameCount = 0
+    local currentFps = 0
+    local isError = "no"
+    local errorTime = 0
+
+    GuiService.ErrorMessageChanged:Connect(function()
+        if isError == "no" then
+            isError = "yes"
+            errorTime = os.time()
+        end
+    end)
+
+    RunService.RenderStepped:Connect(function()
+        frameCount = frameCount + 1
+        local currentTime = os.clock()
+        if currentTime - lastTime >= 1 then
+            currentFps = math.round(frameCount / (currentTime - lastTime))
+            frameCount = 0
+            lastTime = currentTime
+        end
+    end)
+
+    while true do
+        local ping = 0
+        if player then
+            pcall(function() ping = math.round(player:GetNetworkPing() * 1000) end)
+        end
+        
+        local ram = 0
+        pcall(function() ram = math.round(Stats:GetTotalMemoryUsageMb()) end)
+
+        local username = "N/A"
+        if player then username = player.Name end
+
+        local currentPlaceId = "0"
+        pcall(function() currentPlaceId = tostring(game.PlaceId) end)
+
+        local data = {{
+            time = os.time(),
+            fps = currentFps,
+            ping = ping,
+            ram = ram,
+            username = username,
+            checkerror = isError,
+            error_timestamp = errorTime,
+            placeid = currentPlaceId
+        }}
+        
+        pcall(function()
+            writefile("status_" .. username .. ".json", HttpService:JSONEncode(data))
+        end)
+        
+        task.wait(12) -- Đã tối ưu nghỉ 12 giây để giảm tải ổ cứng Redfinger
+    end
+end)
+'''
+                os.makedirs(autoexec_dir, exist_ok=True)
+                with open(hb_file_path, 'w', encoding='utf-8') as f: f.write(lua_script)
+                os.system(f"su -c 'chmod 777 {hb_file_path}'")
+
+            if not os.path.exists(afk_file_path):
+                afk_script = f'''
+task.spawn(function()
+    pcall(function()
+        loadstring(game:HttpGet("{AFK_URL}"))()
+    end)
+end)
+'''
+                os.makedirs(autoexec_dir, exist_ok=True)
+                with open(afk_file_path, 'w', encoding='utf-8') as f: f.write(afk_script)
+                os.system(f"su -c 'chmod 777 {afk_file_path}'")
+    except Exception as e: log(f"❌ Lỗi xử lý file autoexec: {e}")
+
+def force_stop_pkg(pkg):
+    log(f"🛑 Tắt package: {pkg}")
+    os.system(f"su -c 'am force-stop {pkg}'")
+
+def rejoin_pkg(item):
+    pkg = item['pkg']
+    log(f"🚀 Đang mở lại package: {pkg}")
+    inject_afk(item)
+    target = str(item['placeid']).strip()
+    cmd = target if (target.startswith("https://") or target.startswith("http://")) else f"roblox://placeId={target}"
+    os.system(f"su -c 'am start --user 0 -a android.intent.action.VIEW -d \"{cmd}\" -p {pkg}'")
+    pkg_cfg = get_pkg_time_config(pkg)
+    time.sleep(pkg_cfg.get("pkg_launch_delay", 3))
+    set_oom_priority(pkg)
+
+def open_pkg(item):
+    pkg = item['pkg']
+    log(f"📱 Đang mở package (không join game): {pkg}")
+    inject_afk(item)
+    os.system(f"su -c 'monkey -p {pkg} -c android.intent.category.LAUNCHER 1'")
+    pkg_cfg = get_pkg_time_config(pkg)
+    time.sleep(pkg_cfg.get("pkg_launch_delay", 3))
+    set_oom_priority(pkg)
+
+def check_heartbeats(configs):
+    disabled_errs = load_disabled_err_packages()
+    now = time.time()
+    for item in configs:
+        pkg = item['pkg']
+        pkg_cfg = get_pkg_time_config(pkg)
+        z_limit = pkg_cfg["z"]
+        err_limit = pkg_cfg["err"]
+        no_change_limit = pkg_cfg["no_change"]
+
+        if now - last_rejoin_time < z_limit: continue
+
+        hb_path = get_hb_path(pkg)
+        if not os.path.exists(hb_path):
+            log(f"⚠️ Không thấy file heartbeat tại {pkg}, kích hoạt Rejoin cho {pkg}!")
+            force_stop_pkg(pkg)
+            rejoin_pkg(item)
+            continue
+        try:
+            with open(hb_path, 'r') as f:
+                data = json.load(f)
+                ts = float(data.get('time', 0))
+                
+                if now - ts > no_change_limit:
+                    log(f"⚠️ Package {pkg} quá {no_change_limit}s không có thay đổi file status! Thực hiện Khởi động lại package...")
+                    force_stop_pkg(pkg)
+                    rejoin_pkg(item)
+                    continue
+
+                if now - ts > z_limit:
+                    log(f"⚠️ Package {pkg} mất kết nối vượt ngưỡng z={z_limit}s! Thực hiện Khởi động lại package...")
+                    force_stop_pkg(pkg)
+                    rejoin_pkg(item)
+                    continue
+
+                if pkg in disabled_errs: continue
+
+                checkerror = data.get('checkerror', 'no')
+                err_ts = float(data.get('error_timestamp', 0))
+                if checkerror == "yes" and err_ts > 0:
+                    if now - err_ts >= err_limit:
+                        log(f"⚠️ Package {pkg} bị lỗi thông báo tồn tại quá {err_limit}s! Đang tiến hành xử lý...")
+                        force_stop_pkg(pkg)
+                        time.sleep(1)
+                        try:
+                            with open(hb_path, 'w') as fw:
+                                data['checkerror'] = 'no'
+                                data['error_timestamp'] = 0
+                                json.dump(data, fw)
+                        except: pass
+                        rejoin_pkg(item)
+                        continue
+        except:
+            log(f"⚠️ Lỗi đọc file status tại {pkg}, kích hoạt Rejoin lại package!")
+            force_stop_pkg(pkg)
+            rejoin_pkg(item)
+            continue
+    return True
+
+def force_stop_all():
+    log("🛑 Tắt tất cả ứng dụng Roblox...")
+    for item in load_configs(): force_stop_pkg(item['pkg'])
+
+def rejoin_all():
+    global last_rejoin_time
+    log("🚀 Đang mở lại toàn bộ các ứng dụng...")
+    last_rejoin_time = time.time()
+    for item in load_configs(): rejoin_pkg(item)
+
+def open_all_packages():
+    global last_rejoin_time
+    log("📱 Đang mở tất cả package (không join game)...")
+    last_rejoin_time = time.time()
+    for item in load_configs(): open_pkg(item)
+
+def process_discord_commands():
+    global LAST_CMD_ID, start_time, rejoining_tool_enabled
+    n_cfg = load_notify_config()
+    target_channels = set([CHANNEL_ID])
+    for item in n_cfg:
+        if item.get("target") == "N_CMD" and item.get("channel_id"):
+            target_channels.add(item["channel_id"])
+
+    for target_channel in target_channels:
+        headers = {
+            "Authorization": f"Bot {DISCORD_TOKEN}",
+            "User-Agent": "DiscordBot (https://github.com, v1.0)"
+        }
+        url = f"https://discord.com/api/v10/channels/{target_channel}/messages?limit=5"
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as res:
+                messages = json.loads(res.read().decode('utf-8'))
+                if not messages: continue
+                
+                latest_msg = messages[0]
+                msg_id = latest_msg.get('id')
+                content = latest_msg.get('content', '').strip()
+                
+                if LAST_CMD_ID is None:
+                    LAST_CMD_ID = msg_id
+                    continue
+                    
+                if msg_id == LAST_CMD_ID: continue
+                LAST_CMD_ID = msg_id
+                
+                if content == "0h":
+                    help_text = (
+                        "📖 **BẢNG HƯỚNG DẪN CÁC LỆNH ĐIỀU KHIỂN BOT** 📖\n"
+                        "-----------------------------------------\n"
+                        "🔹 `0h` : Xem bảng hướng dẫn các lệnh đang có.\n"
+                        "🔹 `0p` : Mở tất cả package (chỉ chạy app, không join game).\n"
+                        "🔹 `0f` : Tìm và liệt kê tất cả package cài đặt có từ khóa `com.roblox` trên máy.\n"
+                        "🔹 `0s` : Bật / Tắt hoàn toàn tính năng tự động Rejoining tool.\n"
+                        "🔹 `0rj` : Buộc Kill All (Tắt toàn bộ) và Rejoin lại tất cả Package ngay lập tức.\n"
+                        "🔹 `0rjc s[stt]` : Kill và Rejoin lại CHỈ 1 package chỉ định.\n"
+                        "🔹 `0kdj` : Toggle trạng thái AutoExecute [Tắt: Kill All -> Xóa Sạch file -> Rejoin | Bật: Kill All -> Thêm lại AFK gốc -> Rejoin].\n"
+                        "🔹 `0kdjc s[stt]` hoặc `0kcj s[stt]` : Xóa/Tạo AutoExecute + Kill & Rejoin CHỈ 1 package chỉ định.\n"
+                        "🔹 `0kdp` : Giống y chang `0kdj` nhưng không Rejoin game mà chỉ dùng monkey mở app lên.\n"
+                        "🔹 `0d [stt]` : Xóa Package tại vị trí STT chọn. Ví dụ: `0d 1`\n"
+                        "🔹 `0a s[stt] [package] p[placeid]` : Thêm Package mới vào vị trí STT và Rejoin package đó. Ví dụ: `0a s3 com.roblox.clienj p2929393`\n"
+                        "🔹 `0cl s[stt_cũ].[stt_mới] p[placeid]` : Đổi vị trí hoặc đổi PlaceID và Rejoin riêng package bị đổi. Ví dụ: `0cl s1.2 p2929393`\n"
+                        "🔹 `0pu [pkg_user]` : Gán cố định Package với Username (không phân biệt hoa/thường). Ví dụ: `0pu com.roblox.clienv_breelis23`\n"
+                        "🔹 `0scr` : Xem danh sách tất cả script trong AutoExecute.\n"
+                        "🔹 `0scra [url]` : Thêm script dạng HTTP URL vào AutoExecute.\n"
+                        "🔹 `0ctl` : Xem cấu hình tất cả thời gian delay.\n"
+                        "🔹 `0ct [chữ][thời_gian]` hoặc `0ct s[stt] [chữ][thời_gian]` : Đổi thời gian cấu hình chung hoặc cho riêng 1 package. Ví dụ: `0ct k3600`, `0ct s1 pkg_launch_delay 5`\n"
+                        "🔹 `0ch [id_channel] [N_đối_tượng]` : Cấu hình kênh thông báo riêng.\n"
+                        "🔹 `0chl` : Xem tất cả danh sách đối tượng nhận diện thông báo `N_...` và vai trò thực tế.\n"
+                        "🔹 `0oferr [package_name]` : Bật / Tắt bỏ qua checkerror của 1 package cụ thể.\n"
+                        "-----------------------------------------"
+                    )
+                    send_discord_reply(help_text, target_channel)
+
+                elif content.startswith("0pu"):
+                    args = content[3:].strip().split()
+                    if args:
+                        m = load_pkg_user_map()
+                        updated = []
+                        for arg in args:
+                            if "_" in arg:
+                                p_name, u_name = arg.rsplit("_", 1)
+                                m[p_name] = u_name
+                                updated.append(f"`{p_name}` ➔ `{u_name}`")
+                        save_pkg_user_map(m)
+                        send_discord_reply("✅ Đã gán cố định Package với Username:\n" + "\n".join(updated), target_channel)
+                    else:
+                        m = load_pkg_user_map()
+                        if m:
+                            lines = ["📌 **DANH SÁCH PACKAGE LIÊN KẾT USERNAME:**"]
+                            for p_name, u_name in m.items(): lines.append(f"• `{p_name}` ➔ `{u_name}`")
+                            send_discord_reply("\n".join(lines), target_channel)
+                        else: send_discord_reply("📌 Chưa có Package nào được gán cố định Username!", target_channel)
+
+                elif content.startswith("0ch "):
+                    parts = content.split()
+                    if len(parts) >= 3:
+                        c_id, target_obj = parts[1], parts[2]
+                        n_list = load_notify_config()
+                        n_list = [item for item in n_list if item.get("target") != target_obj]
+                        n_list.append({"channel_id": c_id, "target": target_obj})
+                        save_notify_config(n_list)
+                        send_discord_reply(f"✅ Đã cấu hình thông báo đến Channel: `{c_id}` với đối tượng: `{target_obj}`", target_channel)
+
+                elif content == "0chl":
+                    chl_text = (
+                        "📋 **DANH SÁCH ĐỐI TƯỢNG HỖ TRỢ THÔNG BÁO N_...**\n"
+                        "-----------------------------------------\n"
+                        "🔹 `N_username` : Thông báo phát hiện lỗi kick/disconnect từng tài khoản kèm cập nhật thay đổi danh sách username.\n"
+                        "🔹 `N_DebugLog` : Đẩy trực tiếp toàn bộ log/debug, thông báo lỗi hệ thống, thay đổi trạng thái và hành vi của rejoining tool.\n"
+                        "🔹 `N_CMD` : Chuyển đổi kênh tiếp nhận lệnh điều khiển hệ thống bot và phản hồi kết quả trực tiếp về kênh này."
+                    )
+                    send_discord_reply(chl_text, target_channel)
+
+                elif content.startswith("0oferr "):
+                    target_pkg = content[7:].strip()
+                    disabled_errs = load_disabled_err_packages()
+                    if target_pkg in disabled_errs:
+                        disabled_errs.remove(target_pkg)
+                        save_disabled_err_packages(disabled_errs)
+                        send_discord_reply(f"🟢 Đã BẬT lại tính năng nhận diện checkerror cho package: `{target_pkg}`", target_channel)
+                    else:
+                        disabled_errs.append(target_pkg)
+                        save_disabled_err_packages(disabled_errs)
+                        send_discord_reply(f"🔴 Đã TẮT tính năng nhận diện checkerror cho package: `{target_pkg}` (Bỏ qua lỗi)", target_channel)
+
+                elif content.startswith("0kdjc ") or content.startswith("0kcj "):
+                    target_cmd_len = 6 if content.startswith("0kdjc ") else 5
+                    target_stt_str = content[target_cmd_len:].strip()
+                    if target_stt_str.startswith("s") and target_stt_str[1:].isdigit():
+                        stt = int(target_stt_str[1:]) - 1
+                        configs = load_configs()
+                        if 0 <= stt < len(configs):
+                            item = configs[stt]
+                            pkg = item['pkg']
+                            autoexec_dir = "/sdcard/Delta/AutoExecute"
+                            force_stop_pkg(pkg)
+                            if os.path.exists(autoexec_dir) and len(os.listdir(autoexec_dir)) > 0:
+                                send_discord_reply(f"⚡ [0kcj] Thực hiện XÓA AutoExecute & Rejoin tại Package s{stt+1} (`{pkg}`)...", target_channel)
+                                os.system(f"su -c 'rm -rf {autoexec_dir}/*'")
+                            else:
+                                send_discord_reply(f"⚡ [0kcj] Thực hiện TẠO AutoExecute gốc & Rejoin tại Package s{stt+1} (`{pkg}`)...", target_channel)
+                                inject_afk(item)
+                            rejoin_pkg(item)
+
+                elif content == "0kdj":
+                    state = load_autoexec_state()
+                    if state.get("auto_inject", True):
+                        send_discord_reply("⚡ [TOGGLE: TẮT] Thực hiện Kill All -> Xóa SẠCH file AutoExecute -> Rejoin game...", target_channel)
+                        save_autoexec_state({"auto_inject": False})
+                        force_stop_all()
+                        time.sleep(1)
+                        os.system("su -c 'rm -rf /sdcard/Delta/AutoExecute/*'")
+                        time.sleep(1)
+                        rejoin_all()
+                    else:
+                        send_discord_reply("⚡ [TOGGLE: BẬT] Thực hiện Kill All -> Tạo file AFK & Heartbeat gốc -> Rejoin game...", target_channel)
+                        save_autoexec_state({"auto_inject": True})
+                        force_stop_all()
+                        time.sleep(1)
+                        rejoin_all()
+                    start_time = time.time()
+                    return True
+
+                elif content == "0kdp":
+                    state = load_autoexec_state()
+                    if state.get("auto_inject", True):
+                        send_discord_reply("⚡ [TOGGLE: TẮT] Thực hiện Kill All -> Xóa SẠCH file AutoExecute -> Mở package (không join)...", target_channel)
+                        save_autoexec_state({"auto_inject": False})
+                        force_stop_all()
+                        time.sleep(1)
+                        os.system("su -c 'rm -rf /sdcard/Delta/AutoExecute/*'")
+                        time.sleep(1)
+                        open_all_packages()
+                    else:
+                        send_discord_reply("⚡ [TOGGLE: BẬT] Thực hiện Kill All -> Tạo file AFK & Heartbeat gốc -> Mở package (không join)...", target_channel)
+                        save_autoexec_state({"auto_inject": True})
+                        force_stop_all()
+                        time.sleep(1)
+                        open_all_packages()
+                    start_time = time.time()
+                    return True
+
+                elif content == "0p":
+                    send_discord_reply("📱 Đang mở tất cả package (không join game)...", target_channel)
+                    open_all_packages()
+                    return True
+
+                elif content == "0f":
+                    found = subprocess.getoutput("su -c 'pm list packages | grep com.roblox'").splitlines()
+                    pkgs_found = [line.replace('package:', '').strip() for line in found if line.strip()]
+                    msg = "🔍 **CÁC PACKAGE COM.ROBLOX TÌM THẤY:**\n" + "\n".join([f"• `{p}`" for p in pkgs_found]) if pkgs_found else "❌ Không tìm thấy package nào có chứa `com.roblox`"
+                    send_discord_reply(msg, target_channel)
+
+                elif content == "0s":
+                    rejoining_tool_enabled = not rejoining_tool_enabled
+                    status_txt = "🟢 Đã bật" if rejoining_tool_enabled else "🛑 Đã tắt"
+                    send_discord_reply(f"{status_txt} lại toàn bộ Rejoining Tool hệ thống!", target_channel)
+
+                elif content == "0ctl":
+                    t_cfg = load_time_configs()
+                    msg = (
+                        "⏱️ **BẢNG CẤU HÌNH TOÀN BỘ THỜI GIAN DELAY:**\n"
+                        f"• `k{t_cfg.get('k', 2400)}` : Thời gian tự động Kill + Rejoin tất cả package (giây)\n"
+                        f"• `z{t_cfg.get('z', 360)}` : Thời gian giới hạn Heartbeat mất kết nối (giây)\n"
+                        f"• `err{t_cfg.get('err', 100)}` : Thời gian tối đa giữ bảng lỗi Kick/Disconnect (giây)\n"
+                        f"• `no_change{t_cfg.get('no_change', 400)}` : Thời gian tối đa status không thay đổi (giây)\n"
+                        f"• `scan_interval{t_cfg.get('scan_interval', 5)}` : Tốc độ quét dữ liệu thông báo đổi thông tin (giây)\n"
+                        f"• `pkg_launch_delay{t_cfg.get('pkg_launch_delay', 3)}` : Thời gian delay mở/join giữa các package (giây)"
+                    )
+                    send_discord_reply(msg, target_channel)
+
+                elif content.startswith("0ct "):
+                    arg = content[4:].strip()
+                    parts = arg.split()
+                    if len(parts) >= 2 and parts[0].startswith("s") and parts[0][1:].isdigit():
+                        stt = int(parts[0][1:]) - 1
+                        configs = load_configs()
+                        if 0 <= stt < len(configs):
+                            target_pkg = configs[stt]['pkg']
+                            match = re.match(r'([a-zA-Z_]+)(\d+)', parts[1])
+                            if match:
+                                key, val = match.group(1).lower(), int(match.group(2))
+                                pkg_cfgs = load_pkg_time_configs()
+                                if target_pkg not in pkg_cfgs: pkg_cfgs[target_pkg] = {}
+                                pkg_cfgs[target_pkg][key] = val
+                                save_pkg_time_configs(pkg_cfgs)
+                                send_discord_reply(f"✅ Đã đổi cấu hình `{key}` riêng cho Package s{stt+1} (`{target_pkg}`) thành `{val}`s!", target_channel)
+                    else:
+                        match = re.match(r'([a-zA-Z_]+)(\d+)', arg)
+                        if match:
+                            key, val = match.group(1).lower(), int(match.group(2))
+                            t_cfg = load_time_configs()
+                            if key in t_cfg or key in ["scan_interval", "pkg_launch_delay"]:
+                                t_cfg[key] = val
+                                save_time_configs(t_cfg)
+                                send_discord_reply(f"✅ Đã đổi cấu hình `{key}` chung thành `{val}`s!", target_channel)
+
+                elif content == "0scr":
+                    autoexec_dir = "/sdcard/Delta/AutoExecute"
+                    files = sorted([f for f in os.listdir(autoexec_dir) if f.endswith('.lua')]) if os.path.exists(autoexec_dir) else []
+                    lines = ["📜 **DANH SÁCH SCRIPT TRONG AUTOEXECUTE:**"] + [f"{i}. `{f}`" for i, f in enumerate(files, 1)] if files else ["📜 Thư mục AutoExecute trống!"]
+                    send_discord_reply("\n".join(lines), target_channel)
+
+                elif content.startswith("0scra "):
+                    url_script = content[6:].strip()
+                    autoexec_dir = "/sdcard/Delta/AutoExecute"
+                    os.makedirs(autoexec_dir, exist_ok=True)
+                    existing = [f for f in os.listdir(autoexec_dir) if f.endswith('.lua')]
+                    file_path = os.path.join(autoexec_dir, f"script_{len(existing) + 1}_custom.lua")
+                    lua_content = f'task.spawn(function()\n    pcall(function()\n        loadstring(game:HttpGet("{url_script}"))()\n    end)\nend)'
+                    with open(file_path, 'w', encoding='utf-8') as f: f.write(lua_content)
+                    os.system(f"su -c 'chmod 777 {file_path}'")
+                    send_discord_reply(f"✅ Đã thêm script HTTP mới vào AutoExecute tất cả package!", target_channel)
+
+                elif content == "0rj":
+                    send_discord_reply("🔄 Đang tiến hành Kill All và Rejoin tất cả package...", target_channel)
+                    force_stop_all()
+                    rejoin_all()
+                    start_time = time.time()
+                    return True
+
+                elif content.startswith("0rjc "):
+                    target_stt_str = content[5:].strip()
+                    if target_stt_str.startswith("s") and target_stt_str[1:].isdigit():
+                        stt = int(target_stt_str[1:]) - 1
+                        configs = load_configs()
+                        if 0 <= stt < len(configs):
+                            item = configs[stt]
+                            send_discord_reply(f"🔄 Đang Kill và Rejoin CHỈ Package s{stt+1} (`{item['pkg']}`)...", target_channel)
+                            force_stop_pkg(item['pkg'])
+                            rejoin_pkg(item)
+
+                elif content.startswith("0cl"):
+                    configs = load_configs()
+                    matches = re.findall(r's(\d+)\.(\d+)(?:\s+p([^\s]+))?', content)
+                    if matches:
+                        changes = [(int(m[0])-1, int(m[1])-1, m[2] if m[2] else None) for m in matches]
+                        new_configs = list(configs)
+                        affected_items = []
+                        for old_stt, new_stt, new_pid in changes:
+                            if 0 <= old_stt < len(configs):
+                                item = dict(configs[old_stt])
+                                if new_pid: item['placeid'] = new_pid
+                                if 0 <= new_stt < len(new_configs):
+                                    new_configs[new_stt] = item
+                                    affected_items.append(item)
+                        save_configs(new_configs)
+                        send_discord_reply("✅ Đã cập nhật thứ tự và placeid mới!", target_channel)
+                        for item in affected_items:
+                            force_stop_pkg(item['pkg'])
+                            rejoin_pkg(item)
+                        return True
+
+                elif content.startswith("0d"):
+                    parts = content.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        stt = int(parts[1]) - 1
+                        configs = load_configs()
+                        if 0 <= stt < len(configs):
+                            removed = configs.pop(stt)
+                            save_configs(configs)
+                            force_stop_pkg(removed['pkg'])
+                            send_discord_reply(f"🗑️ Đã xóa package ở STT {stt+1}: {removed['pkg']}", target_channel)
+                            return True
+
+                elif content.startswith("0a"):
+                    parts = content.split()
+                    if len(parts) >= 3 and parts[1].startswith('s'):
+                        try:
+                            target_stt = int(parts[1][1:]) - 1
+                            new_pkg = parts[2]
+                            new_pid = " ".join(parts[3:]).replace('p', '').strip() if len(parts) >= 4 else "0"
+                            configs = load_configs()
+                            new_item = {"pkg": new_pkg, "placeid": new_pid}
+                            if target_stt >= len(configs): configs.append(new_item)
+                            else: configs.insert(target_stt, new_item)
+                            save_configs(configs)
+                            send_discord_reply(f"➕ Đã thêm package {new_pkg} vào STT {target_stt+1}", target_channel)
+                            force_stop_pkg(new_pkg)
+                            rejoin_pkg(new_item)
+                            return True
+                        except Exception as e: log(f"Lỗi lệnh 0a: {e}")
+        except Exception as e: pass
+    return False
+
+def scan_errors_and_notify():
+    global last_scanned_states
+    n_cfg = load_notify_config()
+    if not n_cfg: return
+    
+    configs = load_configs()
+    current_usernames = []
+    
+    for item in configs:
+        pkg = item['pkg']
+        hb_path = get_hb_path(pkg)
+        if os.path.exists(hb_path):
+            try:
+                with open(hb_path, 'r') as f:
+                    data = json.load(f)
+                    u = data.get('username', 'N/A')
+                    checkerr = data.get('checkerror', 'no')
+                    if u != "N/A": current_usernames.append(u)
+                        
+                    state_key = f"{pkg}_{u}"
+                    if checkerr == "yes":
+                        if last_scanned_states.get(state_key) != "yes":
+                            msg = f"⚠️ **PHÁT HIỆN LỖI:**\n• Client: `{pkg}`\n• Username: `{u}`\n• Trạng thái: Có bảng lỗi Disconnect/Kick xuất hiện!"
+                            for n_item in n_cfg:
+                                if n_item.get("target") in ["N_username", "N_DebugLog"] and n_item.get("channel_id"):
+                                    send_custom_channel_notify(n_item["channel_id"], msg)
+                            last_scanned_states[state_key] = "yes"
+                    else: last_scanned_states[state_key] = "no"
+            except: pass
+
+    for n_item in n_cfg:
+        if n_item.get("target") == "N_username" and n_item.get("channel_id"):
+            state_key_all = f"all_usernames_state_{n_item['channel_id']}"
+            current_usernames_str = ", ".join(current_usernames) if current_usernames else "Không có"
+            if last_scanned_states.get(state_key_all) != current_usernames_str:
+                msg = f"📋 **CẬP NHẬT 4 USERNAME HIỆN TẠI:**\n`{current_usernames_str}`"
+                send_custom_channel_notify(n_item["channel_id"], msg)
+                last_scanned_states[state_key_all] = current_usernames_str
+
+rejoining_tool_enabled = True
+start_time = time.time()
+force_stop_all()
+rejoin_all()
+
+# === TỐI ƯU 4: TĂNG THỜI GIAN NGHỈ CỦA VÒNG LẶP CHÍNH VÀ POLL DISCORD LÊN 3s ===
+while True:
+    t_cfg = load_time_configs()
+    RESET_INTERVAL = t_cfg.get("k", 14400)
+    z_limit = t_cfg.get("z", 400)
+    err_limit = t_cfg.get("err", 10)
+    no_change_limit = t_cfg.get("no_change", 400)
+    SCAN_INTERVAL = t_cfg.get("scan_interval", 5)
+    PKG_LAUNCH_DELAY = t_cfg.get("pkg_launch_delay", 3)
+
+    current_time = time.time()
+    elapsed = current_time - start_time
+    remaining_seconds = int(RESET_INTERVAL - elapsed)
+    
+    cmd_executed = process_discord_commands()
+    if cmd_executed: continue
+
+    if current_time - last_notify_time >= SCAN_INTERVAL:
+        scan_errors_and_notify()
+        last_notify_time = current_time
+
+    if rejoining_tool_enabled:
+        if remaining_seconds <= 0:
+            log(f"⏰ Đã hết chu kỳ {RESET_INTERVAL} giây! Đang khởi động lại toàn bộ...")
+            force_stop_all()
+            rejoin_all()
+            start_time = time.time()
+            continue
+
+        configs = load_configs()
+        hb_ok = check_heartbeats(configs)
+        
+        if not hb_ok: log("🔄 Tín hiệu heartbeat gặp sự cố. Đã xử lý từng package tương ứng...")
+
+        if check_game_error():
+            log("⚠️ Phát hiện bảng thông báo lỗi Disconnect/Kick từ UI! Tiến hành Kill All & Rejoin...")
+            force_stop_all()
+            rejoin_all()
+            start_time = time.time()
+            continue
+    else: configs = load_configs()
+
+    app_statuses = []
+    disabled_errs = load_disabled_err_packages()
+    pkg_cfgs_store = load_pkg_time_configs()
+
+    autoexec_dir = "/sdcard/Delta/AutoExecute"
+    scr_names = sorted([f for f in os.listdir(autoexec_dir) if f.endswith('.lua')]) if os.path.exists(autoexec_dir) else []
+    scr_str = ", ".join([f"`{s}`" for s in scr_names]) if scr_names else "Trống"
+
+    for idx, item in enumerate(configs, 1):
+        pkg = item['pkg']
+        rejoin_pid = item.get('placeid', 'N/A')
+        hb_path = get_hb_path(pkg)
+        detail = "🔍 Checking..."
+        curr_placeid = "N/A"
+        
+        pkg_cfg = get_pkg_time_config(pkg)
+        pkg_z_limit = pkg_cfg["z"]
+
+        if os.path.exists(hb_path):
+            try:
+                with open(hb_path, 'r') as f:
+                    data = json.load(f)
+                    ts = float(data.get('time', 0))
+                    fps, ping, ram = data.get('fps', 'N/A'), data.get('ping', 'N/A'), data.get('ram', 'N/A')
+                    user = data.get('username', 'N/A')
+                    curr_placeid = data.get('placeid', 'N/A')
+                    
+                    if user != "N/A": cached_usernames[pkg] = user
+                    else: user = cached_usernames.get(pkg, "N/A")
+                        
+                    time_diff = int(time.time() - ts)
+                    if time_diff <= pkg_z_limit:
+                        detail = f"✅ Running | User: `{user}` | PlaceID Hiện Tại: `{curr_placeid}` | FPS: {fps} | Ping: {ping}ms | RAM: {ram}MB | {time_diff}s trước"
+                    else: detail = f"❌ Timeout ({time_diff}s trước)"
+            except: pass
+
+        oferr_status = "🔴 TẮT (Bỏ qua)" if pkg in disabled_errs else "🟢 BẬT"
+        pkg_delay_str = f" | Delay riêng: `{', '.join([f'{k}={v}s' for k, v in pkg_cfgs_store[pkg].items()])}`" if pkg in pkg_cfgs_store else ""
+
+        app_statuses.append(
+            f"📱 **s{idx}** (`{pkg}`) [Placeid Rejoin: `{rejoin_pid}`]{pkg_delay_str}:\n"
+            f"   • Trạng thái: {detail}\n"
+            f"   • Checkerror (0oferr): {oferr_status}"
+        )
+
+    sys_metrics = get_system_metrics()
+    tool_status_str = "🔴 ĐÃ TẮT (0s)" if not rejoining_tool_enabled else f"`{remaining_seconds}` giây còn lại"
+    autoexec_inject_status = "BẬT (Gốc)" if load_autoexec_state().get("auto_inject", True) else "TẮT (Sạch)"
+    notify_config = load_notify_config()
+    notify_status_str = " | ".join([f"`{n.get('target','N/A')}` -> Channel: `{n.get('channel_id','N/A')}`" for n in notify_config]) if notify_config else "Chưa cấu hình"
+
+    header_part = (
+        "📊 **HỆ THỐNG GIÁM SÁT ROBLOX FARMER** 📊\n"
+        "-----------------------------------------\n"
+        f"⏳ **Thời gian đếm ước Reset:** {tool_status_str}.\n"
+        f"🖥️ **Hiệu năng thiết bị:** RAM: `{sys_metrics['ram']}`\n"
+        "-----------------------------------------\n"
+        "⚙️ **THÔNG SỐ DELAY ĐỒNG BỘ ĐANG CHẠY (CHUNG):**\n"
+        f"• Chu kỳ tự động Reset (k): `{RESET_INTERVAL}s`\n"
+        f"• Ngưỡng mất tín hiệu (z): `{z_limit}s`\n"
+        f"• Thời gian giữ bảng lỗi (err): `{err_limit}s`\n"
+        f"• Quá hạn File không đổi (no_change): `{no_change_limit}s`\n"
+        f"• Quét chu kỳ thông tin (scan_interval): `{SCAN_INTERVAL}s`\n"
+        f"• Delay mở package (pkg_launch_delay): `{PKG_LAUNCH_DELAY}s`\n"
+        f"• Scripts AutoExecute: [{scr_str}]\n"
+        f"• Trạng thái Inject hiện tại: `{autoexec_inject_status}`\n"
+        f"• Trạng thái các đối tượng N_:\n  {notify_status_str}\n"
+        "-----------------------------------------\n"
+        "📌 **Trạng thái chi tiết từng Client:**\n"
+    )
+
+    footer_part = f"\n\n🕒 *Cập nhật lúc:* `{time.strftime('%H:%M:%S')}` (Đồng bộ mỗi 30s)"
+
+    status_chunks = []
+    current_chunk = header_part
+    for app_str in app_statuses:
+        test_chunk = current_chunk + ("\n" if current_chunk else "") + app_str
+        if len(test_chunk) > 1800:
+            status_chunks.append(current_chunk)
+            current_chunk = app_str
+        else: current_chunk = test_chunk
+            
+    if current_chunk:
+        current_chunk += footer_part
+        status_chunks.append(current_chunk)
+
+    send_discord_status(status_chunks)
+    
+    # Nghỉ 3s mỗi lần lặp check lệnh Discord (10 lần x 3s = 30s đồng bộ status)
+    for _ in range(10):
+        if process_discord_commands(): break
+        if time.time() - last_notify_time >= SCAN_INTERVAL:
+            scan_errors_and_notify()
+            last_notify_time = time.time()
+        time.sleep(3)
+PYEOF
+
+python3 ~/bot_manager.py "$AFK_URL"
